@@ -22,7 +22,17 @@
 - **1 / 2 / 3** 分别放到左、中、右三分之一区域，**Tab** 切换到居中阅读布局。
 - 从菜单栏选择「存为窗口预设…」，就能在其他显示器上复用窗口的相对大小和位置。
 
-## 从源码构建
+## 安装
+
+```sh
+brew install --cask fancive/tap/panelet
+```
+
+也可以下载 [通用版](https://github.com/fancive/panelet/releases/latest)，支持 Apple 芯片和 Intel。安装包使用临时签名，未经 Apple 公证，macOS 可能拦截首次启动。
+
+在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Panelet 移动窗口和调整大小。本地重新构建后，可能需要再次授权。
+
+### 从源码构建
 
 需要 macOS 15 或更高版本，并安装 Xcode 命令行工具。
 
@@ -32,8 +42,6 @@ cd panelet
 ./scripts/build.sh
 open dist/Panelet.app
 ```
-
-在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Panelet 移动窗口和调整大小。本地重新构建后，可能需要再次授权。
 
 界面支持简体中文和英文，默认跟随 macOS 的语言设置。
 

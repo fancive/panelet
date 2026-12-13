@@ -22,7 +22,17 @@ Press **⌃⇧M** once, then release the keys. Press **←** for the left half, 
 - **1 / 2 / 3** move the window to a third of the screen. **Tab** centers it for reading.
 - Choose **Save Window Preset…** in the menu bar to reuse a window’s relative size and position on another display.
 
-## Build from source
+## Install
+
+```sh
+brew install --cask fancive/tap/panelet
+```
+
+Or download the [universal app](https://github.com/fancive/panelet/releases/latest) for Apple silicon and Intel. The app is ad hoc signed and hasn’t been notarized by Apple. macOS may block the first launch.
+
+Allow Panelet in **System Settings → Privacy & Security → Accessibility** so it can move and resize windows. A local rebuild may require granting access again.
+
+### Build from source
 
 Requires macOS 15 or later and Xcode Command Line Tools.
 
@@ -32,8 +42,6 @@ cd panelet
 ./scripts/build.sh
 open dist/Panelet.app
 ```
-
-Allow Panelet in **System Settings → Privacy & Security → Accessibility** so it can move and resize windows. A local rebuild may require granting access again.
 
 Panelet follows your macOS language preference and supports English and Simplified Chinese.
 
