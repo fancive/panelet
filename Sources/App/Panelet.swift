@@ -1,0 +1,228 @@
+import SwiftUI
+import ApplicationServices
+
+@main
+enum Panelet {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let windows = AXWindows()
+    private lazy var engine = WindowEngine(access: windows)
+    private let preferences = Preferences()
+    private let shortcut = GlobalShortcut()
+    private lazy var panel = ControllerPanel()
+    private var settings: NSWindow?
+    private var menuTarget: Result<Target, Error>?
+    private var statusItem: NSStatusItem!
+    private var timer: Timer?
+    private var registered: Bool { shortcut.registeredOK }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let bar = NSMenu()
+        let app = NSMenu()
+        app.addItem(withTitle: localized("menu.close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: localized("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        bar.addItem(withTitle: "Panelet", action: nil, keyEquivalent: "").submenu = app
+        let edit = NSMenu(title: localized("menu.edit"))
+        for (title, action, key) in [(localized("menu.cut"), #selector(NSText.cut(_:)), "x"), (localized("menu.copy"), #selector(NSText.copy(_:)), "c"),
+                                     (localized("menu.paste"), #selector(NSText.paste(_:)), "v"), (localized("menu.selectAll"), #selector(NSText.selectAll(_:)), "a")] {
+            edit.addItem(withTitle: title, action: action, keyEquivalent: key)
+        }
+        bar.addItem(withTitle: localized("menu.edit"), action: nil, keyEquivalent: "").submenu = edit
+        NSApp.mainMenu = bar
+        windows.onClosed = { [weak self] id in self?.engine.forget(id) }
+        shortcut.onPress = { [weak self] in self?.togglePanel() }
+        preferences.register = { [weak self] key in
+            guard let self else { return }
+            try self.shortcut.replace(key)
+            self.updateIcon()
+        }
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        statusItem.menu = menu
+        try? preferences.register?(preferences.shortcut)
+        updateIcon()
+
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AXIsProcessTrusted() else { return }
+                self.windows.pruneClosed()
+            }
+        }
+        if !AXIsProcessTrusted() || !registered {
+            showSettings()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        shortcut.stop()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    private func updateIcon() {
+        let name = registered ? "rectangle.split.2x1" : "exclamationmark.rectangle"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Panelet")
+            ?? NSImage(systemSymbolName: "rectangle", accessibilityDescription: "Panelet")
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        statusItem.button?.toolTip = registered ? "Panelet" : localized("menu.shortcutWarning")
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let trusted = AXIsProcessTrusted()
+        menuTarget = trusted ? Result { try engine.capture() } : nil
+        let label = registered ? preferences.shortcut.label : localized("menu.unavailable")
+        menu.addItem(.sectionHeader(title: "Panelet  ·  " + label))
+        add(menu, localized("menu.open"), "rectangle.split.2x1", #selector(openController))
+        add(menu, localized("menu.save"), "plus.square", #selector(savePreset))
+        menu.addItem(.separator())
+        add(menu, localized("menu.settings"), "slider.horizontal.3", #selector(showSettings))
+        add(menu, trusted ? localized("access.granted") : localized("access.enable"), trusted ? "checkmark.circle" : "lock", #selector(accessibility))
+        menu.addItem(.separator())
+        add(menu, localized("menu.quit"), "power", #selector(quit))
+    }
+
+    private func add(_ menu: NSMenu, _ title: String, _ symbol: String, _ action: Selector) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        menu.addItem(item)
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func accessibility() {
+        if AXIsProcessTrusted() {
+            message(localized("access.granted"), localized("access.next"))
+        } else {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        }
+    }
+
+    @objc private func showSettings() {
+        panel.dismiss()
+        if settings == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+                                  styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = localized("settings.title")
+            let hosting = NSHostingView(rootView: SettingsRoot(
+                preferences: preferences, shortcut: shortcut, authorize: { [weak self] in self?.accessibility() }
+            ))
+            window.contentView = hosting
+            window.setContentSize(hosting.fittingSize)
+            window.center()
+            settings = window
+        }
+        NSApp.activate()
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func togglePanel() {
+        if panel.isVisible { panel.dismiss(); return }
+        guard NSApp.modalWindow == nil else { return }
+        guard AXIsProcessTrusted() else { showSettings(); return }
+        open(Result { try engine.capture() })
+    }
+
+    @objc private func openController() {
+        let snapshot = menuTarget
+        DispatchQueue.main.async { [weak self] in
+            guard let snapshot else { self?.showSettings(); return }
+            self?.open(snapshot)
+        }
+    }
+
+    private func open(_ result: Result<Target, Error>) {
+        do {
+            let target = try result.get()
+            let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? localized("panel.current")
+            panel.present(commands: preferences.commands, appName: name, target: target, engine: engine)
+        } catch {
+            message(localized("panel.unavailable"), error.localizedDescription)
+        }
+    }
+
+    @objc private func savePreset() {
+        guard let menuTarget else { showSettings(); return }
+        do {
+            let frame = try engine.relativeFrame(for: menuTarget.get())
+            let prompt = NSAlert()
+            prompt.messageText = localized("preset.save")
+            prompt.informativeText = localized("preset.explanation")
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 270, height: 24))
+            field.placeholderString = localized("preset.name")
+            prompt.accessoryView = field
+            prompt.addButton(withTitle: localized("button.save"))
+            prompt.addButton(withTitle: localized("button.cancel"))
+            prompt.window.initialFirstResponder = field
+            NSApp.activate()
+            while prompt.runModal() == .alertFirstButtonReturn {
+                do {
+                    try preferences.add(name: field.stringValue, relative: frame)
+                    showSettings()
+                    break
+                } catch { prompt.informativeText = error.localizedDescription }
+            }
+        } catch { message(localized("preset.failed"), error.localizedDescription) }
+    }
+
+    private func message(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: localized("button.gotIt"))
+        NSApp.activate()
+        alert.runModal()
+    }
+}
+
+private struct SettingsRoot: View {
+    @ObservedObject var preferences: Preferences
+    @ObservedObject var shortcut: GlobalShortcut
+    let authorize: () -> Void
+    @State private var trusted = AXIsProcessTrusted()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !trusted {
+                HStack {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                    Text(localized("access.why"))
+                    Spacer()
+                    Button(localized("access.check")) { trusted = AXIsProcessTrusted() }
+                    Button(localized("access.settings"), action: authorize)
+                }
+                .padding(12)
+                Divider()
+            }
+            if !shortcut.registeredOK {
+                Label(localized("shortcut.warning"), systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).padding(10)
+                Divider()
+            }
+            SettingsView(preferences: preferences)
+        }
+        .frame(width: 600)
+        .fixedSize()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
+        }
+    }
+}
