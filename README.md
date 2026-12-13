@@ -28,7 +28,7 @@ Press **⌃⇧M** once, then release the keys. Press **←** for the left half, 
 brew install --cask fancive/tap/panelet
 ```
 
-Or download the [universal app](https://github.com/fancive/panelet/releases/latest) for Apple silicon and Intel. The app is ad hoc signed and hasn’t been notarized by Apple. macOS may block the first launch.
+Or download the [universal app](https://github.com/fancive/panelet/releases/latest) for Apple silicon and Intel. Starting with 1.1.1, release builds are signed with Developer ID and notarized by Apple.
 
 Allow Panelet in **System Settings → Privacy & Security → Accessibility** so it can move and resize windows. A local rebuild may require granting access again.
 

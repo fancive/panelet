@@ -28,7 +28,7 @@
 brew install --cask fancive/tap/panelet
 ```
 
-也可以下载 [通用版](https://github.com/fancive/panelet/releases/latest)，支持 Apple 芯片和 Intel。安装包使用临时签名，未经 Apple 公证，macOS 可能拦截首次启动。
+也可以下载 [通用版](https://github.com/fancive/panelet/releases/latest)，支持 Apple 芯片和 Intel。从 1.1.1 起，发布包均使用 Developer ID 签名并通过 Apple 公证。
 
 在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Panelet 移动窗口和调整大小。本地重新构建后，可能需要再次授权。
 
