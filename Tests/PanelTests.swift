@@ -155,6 +155,7 @@ struct PanelTests {
         }
 
         try preferences.bind(15, to: "reading")
+        try preferences.setReadingSize(width: 0.65, height: 0.75)
         try preferences.add(name: "调整", relative: CGRect(x: 0.1, y: 0.2, width: 0.45, height: 0.65))
         show()
         for item in preferences.commands {
@@ -163,6 +164,7 @@ struct PanelTests {
             send(item.keyCode)
             precondition(panel.isVisible && received.count == count + 1 && received.last == item.action)
         }
+        precondition(received.contains(.preset(Preferences.centeredFrame(width: 0.65, height: 0.75))))
         panel.dismiss()
         precondition(!panel.isVisible)
         try preferences.bind(11, to: "left")

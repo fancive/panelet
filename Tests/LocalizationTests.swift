@@ -41,6 +41,17 @@ struct LocalizationTests {
         try restored.rename("reading", to: "阅读")
         let renamed = Preferences(defaults: defaults)
         precondition(renamed.commands.first { $0.id == "reading" }?.title == "阅读")
+        precondition(Keycaps.labels[122] == "F1" && Keycaps.labels[111] == "F12")
+        let newKeys = [
+            "key.clickToRecord", "key.function", "key.noModifiers", "key.recording",
+            "key.swapConfirm", "key.swapTitle", "key.unsupported", "preset.readingRange",
+            "reading.dragHint", "reading.height", "reading.resetSize", "reading.width", "settings.recordHint",
+            "settings.resetConfirmButton", "settings.resetConfirmMessage", "settings.resetConfirmTitle",
+            "settings.resetShortcuts", "shortcut.cancelHint", "shortcut.recording", "shortcut.system",
+        ]
+        for key in newKeys {
+            precondition(localized(key) != key, "Missing localization for \(key)")
+        }
         print("PASS Localization: \(expected), legacy presets, custom names, shortcuts and errors")
     }
 }

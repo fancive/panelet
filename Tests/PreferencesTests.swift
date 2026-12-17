@@ -16,6 +16,8 @@ struct PreferencesTests {
             let loaded = Preferences(defaults: UserDefaults(suiteName: CommandLine.arguments[2])!)
             precondition(loaded.shortcut == Shortcut(keyCode: 11, modifiers: [.option, .command]))
             precondition(loaded.commands.first { $0.keyCode == 15 }?.title == "精读")
+            precondition(abs(loaded.readingFrame.width - 0.62) < 1e-9 && abs(loaded.readingFrame.height - 0.84) < 1e-9)
+            precondition(abs(loaded.readingFrame.minX - 0.19) < 1e-9 && abs(loaded.readingFrame.minY - 0.08) < 1e-9)
             let custom = loaded.commands.first { $0.keyCode == 48 }
             precondition(custom?.title == "校对")
             precondition(custom?.action == .preset(CGRect(x: 0.125, y: 0.333, width: 0.477, height: 0.56)))
@@ -55,6 +57,10 @@ struct PreferencesTests {
             throw Notice("已被占用")
         }
         rejected("修饰键") { try preferences.setShortcut(Shortcut(keyCode: 11, modifiers: [])) }
+        rejected("保留") { try preferences.setShortcut(Shortcut(keyCode: 12, modifiers: [.command])) }
+        rejected("保留") { try preferences.setShortcut(Shortcut(keyCode: 13, modifiers: [.command])) }
+        rejected("保留") { try preferences.setShortcut(Shortcut(keyCode: 46, modifiers: [.command])) }
+        rejected("保留") { try preferences.setShortcut(Shortcut(keyCode: 4, modifiers: [.command])) }
         rejected("已被占用") { try preferences.setShortcut(replacement) }
         precondition(registrations == [replacement])
         precondition(preferences.shortcut == original && Preferences(defaults: defaults).shortcut == original)
@@ -81,6 +87,13 @@ struct PreferencesTests {
         try preferences.rename(reading.id, to: "精读")
         try preferences.bind(15, to: reading.id)
         try preferences.bind(48, to: draft.id)
+        rejected("20%") { try preferences.setReadingSize(width: 0.19, height: 0.5) }
+        rejected("20%") { try preferences.setReadingSize(width: 0.5, height: 1.01) }
+        rejected("20%") { try preferences.setReadingSize(width: .nan, height: 0.5) }
+        try preferences.setReadingSize(width: 0.2, height: 1.0)
+        precondition(abs(preferences.readingFrame.minX - 0.4) < 1e-9 && abs(preferences.readingFrame.minY) < 1e-9)
+        try preferences.setReadingSize(width: 0.62, height: 0.84)
+        precondition(!preferences.isReadingDefault)
 
         // Verify a fresh process can read the isolated suite without sharing a defaults cache.
         precondition(defaults.synchronize())
@@ -103,6 +116,32 @@ struct PreferencesTests {
         precondition(!afterDelete.commands.contains { $0.keyCode == 48 || $0.id == saved.id })
         try afterDelete.bind(48, to: reading.id)
         precondition(Preferences(defaults: defaults).commands.first { $0.keyCode == 48 }?.title == "精读")
+        try afterDelete.resetReadingSize()
+        precondition(afterDelete.isReadingDefault && afterDelete.readingFrame == Preferences.defaultReadingFrame)
+
+        // Verify key swap on conflict and F-key support.
+        try afterDelete.bind(124, to: "left", swapOnConflict: true)
+        precondition(afterDelete.commands.first { $0.id == "left" }?.keyCode == 124)
+        precondition(afterDelete.commands.first { $0.id == "right" }?.keyCode == 123)
+        try afterDelete.bind(122, to: "reading")
+        precondition(afterDelete.commands.first { $0.id == "reading" }?.keyLabel == "F1")
+        let customPreset = afterDelete.commands.first { $0.title == "写作" }!
+        try afterDelete.bind(48, to: customPreset.id) // custom preset takes Reading's default Tab key
+        precondition(afterDelete.hasCustomShortcuts)
+        var resetRegistered: Shortcut?
+        afterDelete.register = { resetRegistered = $0 }
+        try afterDelete.resetShortcuts()
+        precondition(resetRegistered == Preferences.defaultShortcut)
+        precondition(afterDelete.shortcut == Preferences.defaultShortcut && !afterDelete.hasCustomShortcuts)
+        precondition(afterDelete.commands.first { $0.id == "reading" }?.keyCode == 48)
+        precondition(afterDelete.commands.first { $0.id == "left" }?.keyCode == 123)
+        precondition(afterDelete.commands.first { $0.id == "right" }?.keyCode == 124)
+        let keptCustom = afterDelete.commands.first { $0.id == customPreset.id }!
+        precondition(keptCustom.keyCode != 48 && Keycaps.labels[keptCustom.keyCode] != nil)
+        try afterDelete.setShortcut(Shortcut(keyCode: 122, modifiers: [.option])) // ⌥F1 valid
+        precondition(afterDelete.shortcut.label == "⌥F1")
+        try afterDelete.resetShortcuts()
+        precondition(!afterDelete.hasCustomShortcuts)
 
         let fill = initial.first { $0.action == .fill }!
         try afterDelete.bind(3, to: fill.id)

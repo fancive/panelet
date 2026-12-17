@@ -52,6 +52,17 @@ import AppKit
         precondition(fixture.frames[fixture.a] == start[fixture.a])
         try restored.delete(id)
         precondition(!Preferences(defaults: defaults).commands.contains { $0.id == id || $0.keyCode == 15 })
-        print("PASS: two simulated displays, default Tab, Z restore, save/rename/bind/reload/apply/delete at (1610, 140) 1050x720")
+
+        // Adjust Reading width and height percentages and verify centered placement on both displays.
+        try restored.setReadingSize(width: 0.6, height: 0.8)
+        let resized = Preferences(defaults: defaults)
+        let readingAction = resized.commands.first { $0.id == "reading" }!.action
+        fixture.second = false
+        try engine.apply(readingAction, to: engine.capture())
+        precondition(fixture.frames[fixture.a] == CGRect(x: 280, y: 120, width: 840, height: 720))
+        fixture.second = true
+        try engine.apply(readingAction, to: engine.capture())
+        precondition(fixture.frames[fixture.b] == CGRect(x: 1820, y: 20, width: 1260, height: 960))
+        print("PASS: two simulated displays, default Tab, custom Reading 60%x80%, Z restore, save/rename/bind/reload/apply/delete at (1610, 140) 1050x720")
     }
 }

@@ -18,6 +18,7 @@ run_test Accessibility Sources/Accessibility/*.swift
 run_test Preferences Sources/Preferences/*.swift
 run_test Workflow Sources/Core/*.swift Sources/Preferences/Preferences.swift
 run_test App Sources/App/GlobalShortcut.swift Sources/Preferences/Preferences.swift
+run_test Settings Sources/App/GlobalShortcut.swift Sources/Preferences/*.swift
 run_test Panel Sources/{Accessibility,Core}/*.swift Sources/App/Controller.swift Sources/Preferences/Preferences.swift
 
 PANELET_PANEL_SNAPSHOT="${PANELET_PANEL_SNAPSHOT_EN:-}" .build/PanelTests -AppleLanguages '(en)'

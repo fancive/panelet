@@ -22,14 +22,17 @@ import AppKit
         title = localized("panel.title")
     }
 
-    func present(commands: [CommandItem], appName: String, target: Target, engine: WindowEngine) {
+    func present(commands: [CommandItem], appName: String, target: Target, engine: WindowEngine,
+                 onOpenSettings: (() -> Void)? = nil) {
         // Keep the original window identity across key presses, even if focus changes.
-        present(commands: commands, displayID: target.display.id, appName: appName) { action in
+        present(commands: commands, displayID: target.display.id, appName: appName,
+                onOpenSettings: onOpenSettings) { action in
             try engine.apply(action, to: target)
         }
     }
 
     func present(commands: [CommandItem], displayID: UInt32, appName: String,
+                 onOpenSettings: (() -> Void)? = nil,
                  onSelect: @escaping (Action) throws -> Action?) {
         feedback.error = nil
         lastKeyboardAction = nil
@@ -42,6 +45,12 @@ import AppKit
             width: min(682, visible.width),
             maxHeight: max(120, min(620, visible.height - 110)),
             pick: { [weak self] action in self?.apply(action) },
+            openSettings: onOpenSettings.map { open in
+                { [weak self] in
+                    self?.dismiss()
+                    open()
+                }
+            },
             exit: { [weak self] in self?.dismiss() }
         ))
         contentView = content
@@ -113,6 +122,7 @@ struct ControllerView: View {
     let width: CGFloat
     let maxHeight: CGFloat
     let pick: (Action) -> Void
+    let openSettings: (() -> Void)?
     let exit: () -> Void
 
     private var presets: [CommandItem] { commands.filter(\.isPreset) }
@@ -133,6 +143,18 @@ struct ControllerView: View {
                     }
                 }
                 Spacer()
+                if let openSettings {
+                    Button(action: openSettings) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help(localized("menu.settings"))
+                    .accessibilityLabel(localized("menu.settings"))
+                }
                 Button(action: exit) {
                     HStack(spacing: 6) {
                         Text(localized("panel.exit")).font(.callout).foregroundStyle(.secondary)

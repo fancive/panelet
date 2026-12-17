@@ -118,12 +118,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showSettings() {
         panel.dismiss()
         if settings == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 660),
                                   styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.title = localized("settings.title")
             let hosting = NSHostingView(rootView: SettingsRoot(
-                preferences: preferences, shortcut: shortcut, authorize: { [weak self] in self?.accessibility() }
+                preferences: preferences,
+                shortcut: shortcut,
+                authorize: { [weak self] in self?.accessibility() },
+                onRecordingChange: { [weak self] recording in
+                    guard let self else { return }
+                    if recording {
+                        self.shortcut.suspend()
+                    } else {
+                        self.shortcut.resume()
+                        self.updateIcon()
+                    }
+                }
             ))
             window.contentView = hosting
             window.setContentSize(hosting.fittingSize)
@@ -153,7 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             let target = try result.get()
             let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? localized("panel.current")
-            panel.present(commands: preferences.commands, appName: name, target: target, engine: engine)
+            panel.present(commands: preferences.commands, appName: name, target: target, engine: engine) { [weak self] in
+                self?.showSettings()
+            }
         } catch {
             message(localized("panel.unavailable"), error.localizedDescription)
         }
@@ -197,6 +210,7 @@ private struct SettingsRoot: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var shortcut: GlobalShortcut
     let authorize: () -> Void
+    let onRecordingChange: (Bool) -> Void
     @State private var trusted = AXIsProcessTrusted()
 
     var body: some View {
@@ -217,9 +231,9 @@ private struct SettingsRoot: View {
                     .foregroundStyle(.orange).padding(10)
                 Divider()
             }
-            SettingsView(preferences: preferences)
+            SettingsView(preferences: preferences, onRecordingChange: onRecordingChange)
         }
-        .frame(width: 600)
+        .frame(width: 620)
         .fixedSize()
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()

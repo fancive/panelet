@@ -9,15 +9,23 @@ enum Keycaps {
         [18, 19, 20, 21, 23, 22, 26, 28, 25, 29],
         [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6],
         [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44],
+        [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111],
     ]
     static let codes = groups.flatMap { $0 }
     static let labels = Dictionary(uniqueKeysWithValues: zip(
         codes, ["Tab", "Return", localized("key.space"), "←", "→", "↑", "↓"] +
-        "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ`-=[]\\;',./".map(String.init)
+        "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ`-=[]\\;',./".map(String.init) +
+        (1...12).map { "F\($0)" }
     ))
     static let modifiers: [(NSEvent.ModifierFlags, String)] = [
         (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
     ]
+    static let supportedModifiers: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+    static let modifierKeyCodes: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+
+    static func modifierSymbols(for flags: NSEvent.ModifierFlags) -> String {
+        modifiers.filter { flags.contains($0.0) }.map(\.1).joined()
+    }
 }
 
 struct Shortcut: Codable, Equatable {
@@ -34,15 +42,17 @@ struct Shortcut: Codable, Equatable {
     }
 
     var label: String {
-        Keycaps.modifiers.filter { modifiers.contains($0.0) }.map(\.1).joined()
-            + (Keycaps.labels[keyCode] ?? "?")
+        Keycaps.modifierSymbols(for: modifiers) + (Keycaps.labels[keyCode] ?? "?")
     }
 
     func validate() throws {
         guard Keycaps.labels[keyCode] != nil,
-              modifiers.isSubset(of: [.control, .option, .shift, .command]),
+              modifiers.isSubset(of: Keycaps.supportedModifiers),
               !modifiers.isDisjoint(with: [.control, .option, .command]) else {
             throw Notice(localized("shortcut.modifier"))
+        }
+        if modifiers == .command, [4, 12, 13, 46].contains(keyCode) {
+            throw Notice(localized("shortcut.system"))
         }
     }
 }
@@ -63,7 +73,7 @@ struct CommandItem: Identifiable, Equatable {
 private struct Preset: Codable {
     let id: String
     var name: String
-    let relative: CGRect
+    var relative: CGRect
     var renamed: Bool?
 
     // Version 1.0.3 stored the original Chinese default as a literal.
@@ -74,12 +84,15 @@ private struct Preset: Codable {
 }
 
 private struct Configuration: Codable {
-    var shortcut = Shortcut(keyCode: 46, modifiers: [.control, .shift])
-    var bindings: [String: UInt16] = [:]
-    var presets = [Preset(id: "reading", name: "阅读",
-                          relative: CGRect(x: 2.0/7, y: 0.25, width: 3.0/7, height: 0.5))]
+    static let defaultShortcut = Shortcut(keyCode: 46, modifiers: [.control, .shift])
+    static let defaultReadingFrame = CGRect(x: 2.0 / 7, y: 0.25, width: 3.0 / 7, height: 0.5)
+    static let readingDefaultKeyCode: UInt16 = 48
 
-    private static let builtIns: [CommandItem] = [
+    var shortcut = defaultShortcut
+    var bindings: [String: UInt16] = [:]
+    var presets = [Preset(id: "reading", name: "阅读", relative: defaultReadingFrame)]
+
+    static let builtIns: [CommandItem] = [
         .init(id: "left", title: localized("action.left"), action: .left, keyCode: 123),
         .init(id: "right", title: localized("action.right"), action: .right, keyCode: 124),
         .init(id: "top", title: localized("action.top"), action: .top, keyCode: 126),
@@ -96,9 +109,19 @@ private struct Configuration: Codable {
         .init(id: "restore", title: localized("action.restore"), action: .restore, keyCode: 6),
     ]
 
+    static func defaultKeyCode(for id: String) -> UInt16? {
+        if id == "reading" { return readingDefaultKeyCode }
+        return builtIns.first { $0.id == id }?.keyCode
+    }
+
+    static func nextFreeKey(excluding used: Set<UInt16>) -> UInt16? {
+        Keycaps.groups.dropFirst().joined().first { !used.contains($0) }
+            ?? Keycaps.codes.first { !used.contains($0) }
+    }
+
     var commands: [CommandItem] {
         let items = Self.builtIns + presets.map {
-            CommandItem(id: $0.id, title: $0.title, action: .preset($0.relative), keyCode: 48)
+            CommandItem(id: $0.id, title: $0.title, action: .preset($0.relative), keyCode: Self.readingDefaultKeyCode)
         }
         return items.map { item in
             var item = item
@@ -134,12 +157,30 @@ private struct Configuration: Codable {
 
 @MainActor
 final class Preferences: ObservableObject {
+    static let defaultShortcut = Configuration.defaultShortcut
+    static let defaultReadingFrame = Configuration.defaultReadingFrame
+    static let readingSizeRange: ClosedRange<Double> = 0.2...1.0
+
     private static let storageKey = "Panelet.configuration.v1"
     private let defaults: UserDefaults
     @Published private var config: Configuration
     var register: ((Shortcut) throws -> Void)?
     var shortcut: Shortcut { config.shortcut }
     var commands: [CommandItem] { config.commands }
+    var readingFrame: CGRect { config.presets.first { $0.id == "reading" }?.relative ?? Self.defaultReadingFrame }
+    var isReadingDefault: Bool { readingFrame == Self.defaultReadingFrame }
+
+    var hasCustomShortcuts: Bool {
+        if config.shortcut != Self.defaultShortcut { return true }
+        return config.commands.contains { item in
+            guard let defaultKey = Configuration.defaultKeyCode(for: item.id) else { return false }
+            return item.keyCode != defaultKey
+        }
+    }
+
+    static func centeredFrame(width: Double, height: Double) -> CGRect {
+        CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -150,6 +191,10 @@ final class Preferences: ObservableObject {
         } else {
             config = Configuration()
         }
+    }
+
+    func command(boundTo keyCode: UInt16) -> CommandItem? {
+        commands.first { $0.keyCode == keyCode }
     }
 
     private func update(registerShortcut: Bool = false, _ edit: (inout Configuration) throws -> Void) throws {
@@ -170,9 +215,58 @@ final class Preferences: ObservableObject {
         try update(registerShortcut: true) { $0.shortcut = shortcut }
     }
 
-    func bind(_ keyCode: UInt16, to id: String) throws {
-        guard commands.contains(where: { $0.id == id }) else { throw Notice(localized("action.missing")) }
-        try update { $0.bindings[id] = keyCode }
+    func bind(_ keyCode: UInt16, to id: String, swapOnConflict: Bool = false) throws {
+        guard let target = commands.first(where: { $0.id == id }) else { throw Notice(localized("action.missing")) }
+        try update { next in
+            if swapOnConflict,
+               let other = next.commands.first(where: { $0.keyCode == keyCode && $0.id != id }) {
+                next.bindings[other.id] = target.keyCode == Configuration.defaultKeyCode(for: other.id) ? nil : target.keyCode
+            }
+            next.bindings[id] = keyCode == Configuration.defaultKeyCode(for: id) ? nil : keyCode
+        }
+    }
+
+    func resetShortcuts() throws {
+        try update(registerShortcut: true) { next in
+            next.shortcut = Self.defaultShortcut
+            var preserved = [String: UInt16]()
+            var used = Set<UInt16>([Configuration.readingDefaultKeyCode])
+            for item in Configuration.builtIns { used.insert(item.keyCode) }
+            for preset in next.presets where preset.id != "reading" {
+                if let existing = next.bindings[preset.id], Keycaps.labels[existing] != nil, !used.contains(existing) {
+                    preserved[preset.id] = existing
+                    used.insert(existing)
+                } else if let free = Configuration.nextFreeKey(excluding: used) {
+                    preserved[preset.id] = free
+                    used.insert(free)
+                } else {
+                    throw Notice(localized("key.exhausted"))
+                }
+            }
+            next.bindings = preserved
+        }
+    }
+
+    func setReadingSize(width: Double, height: Double) throws {
+        guard width.isFinite, height.isFinite,
+              Self.readingSizeRange.contains(width), Self.readingSizeRange.contains(height) else {
+            throw Notice(localized("preset.readingRange"))
+        }
+        guard let index = config.presets.firstIndex(where: { $0.id == "reading" }) else {
+            throw Notice(localized("preset.missing"))
+        }
+        try update {
+            $0.presets[index].relative = Self.centeredFrame(width: width, height: height)
+        }
+    }
+
+    func resetReadingSize() throws {
+        guard let index = config.presets.firstIndex(where: { $0.id == "reading" }) else {
+            throw Notice(localized("preset.missing"))
+        }
+        try update {
+            $0.presets[index].relative = Self.defaultReadingFrame
+        }
     }
 
     // Validate new names at edit time. A language change can make an existing
@@ -187,8 +281,7 @@ final class Preferences: ObservableObject {
 
     func add(name: String, relative: CGRect) throws {
         let used = Set(commands.map(\.keyCode))
-        guard let key = Keycaps.groups.dropFirst().joined().first(where: { !used.contains($0) })
-                ?? Keycaps.codes.first(where: { !used.contains($0) }) else {
+        guard let key = Configuration.nextFreeKey(excluding: used) else {
             throw Notice(localized("key.exhausted"))
         }
         let preset = Preset(id: UUID().uuidString, name: try checkedName(name),
