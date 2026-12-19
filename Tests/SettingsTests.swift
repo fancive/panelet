@@ -194,6 +194,66 @@ struct SettingsTests {
             editor.string = text
             editor.didChangeText()
         }
+        func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+            window.sendEvent(event)
+        }
+
+        // Native Tab can transfer focus inside textDidEndEditing, unlike makeFirstResponder.
+        for waitForLayout in [false, true] {
+            edit(width, "68")
+            key(48, "\t")
+            if waitForLayout { settle() }
+            precondition(height.currentEditor() != nil)
+            key(26, "7")
+            key(25, "9")
+            settle()
+            precondition(height.currentEditor()?.string == "79")
+            key(36, "\r")
+            settle()
+            precondition(preferences.readingFrame.size == CGSize(width: 0.68, height: 0.79))
+            try preferences.resetReadingSize()
+            settle()
+        }
+        edit(height, "79")
+        key(48, "\u{19}", .shift)
+        settle()
+        precondition(width.currentEditor() != nil)
+        key(22, "6")
+        key(28, "8")
+        window.makeFirstResponder(nil)
+        settle()
+        precondition(preferences.readingFrame.size == CGSize(width: 0.68, height: 0.79))
+
+        // Focus the sibling before SwiftUI receives an external size change.
+        try preferences.resetReadingSize()
+        settle()
+        edit(width, "88")
+        try preferences.setReadingSize(width: 0.65, height: 0.74)
+        precondition(window.makeFirstResponder(height))
+        precondition(height.currentEditor()?.string == "74")
+        settle()
+        window.makeFirstResponder(nil)
+        precondition(preferences.readingFrame.size == CGSize(width: 0.65, height: 0.74))
+        try preferences.setReadingSize(width: 0.66, height: 0.79)
+        settle()
+        edit(width, "88")
+        try preferences.resetReadingSize()
+        precondition(window.makeFirstResponder(height))
+        precondition(height.currentEditor()?.string == "50")
+        settle()
+        window.makeFirstResponder(nil)
+        precondition(preferences.isReadingDefault)
+
+        // A real edit back to the old displayed percentage must still apply immediately.
+        try preferences.setReadingSize(width: 0.65, height: 0.74)
+        edit(height, "50")
+        window.makeFirstResponder(nil)
+        precondition(preferences.readingFrame.size == CGSize(width: 0.65, height: 0.5))
+        try preferences.resetReadingSize()
+        settle()
 
         // Simulate the model writes of a drag and a reset with the actual field editor active.
         precondition(window.makeFirstResponder(width))
@@ -256,7 +316,7 @@ struct SettingsTests {
         window.alphaValue = 0
         for (trusted, registered) in [(true, true), (false, true), (true, false), (false, false)] {
             func content(_ visible: NSRect) -> SettingsContent {
-                return SettingsContent(maxHeight: SettingsContent.heightLimit(for: window, in: visible),
+                return SettingsContent(sizeLimit: SettingsContent.sizeLimit(for: window, in: visible),
                                        trusted: trusted, registeredOK: registered, checkAccess: {}, authorize: {},
                                        settings: SettingsView(preferences: preferences))
             }
@@ -266,8 +326,9 @@ struct SettingsTests {
             window.orderFront(nil)
             let ideal = host.fittingSize
             // Reuse this same hosting view through a shrink and subsequent enlargement.
-            for height: CGFloat in [900, 545, 645, 705, 900] {
-                visible.size.height = height
+            let sizes: [(CGFloat, CGFloat)] = [(1200, 900), (1200, 545), (600, 545), (1200, 645), (1200, 705), (1200, 900)]
+            for (width, height) in sizes {
+                visible.size = NSSize(width: width, height: height)
                 host.rootView = content(visible)
                 window.setContentSize(host.fittingSize)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.04))
@@ -276,6 +337,7 @@ struct SettingsTests {
                 let viewport = scroll.convert(scroll.bounds, to: host)
                 let limit = window.contentRect(forFrameRect: visible).height
                 precondition(ideal.width == 620 && ideal.height >= 660)
+                precondition(window.frame.width == min(620, width))
                 precondition(abs(host.fittingSize.height - min(ideal.height, limit)) < 1)
                 precondition(window.frame.height <= height && host.bounds.size == host.fittingSize)
                 let shifted = NSRect(origin: NSPoint(x: 0, y: 15), size: window.frame.size)

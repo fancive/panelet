@@ -150,15 +150,16 @@ final class SettingsRecorder: ObservableObject {
 }
 
 struct SettingsContent: View {
-    let maxHeight: CGFloat
+    let sizeLimit: NSSize
     let trusted: Bool
     let registeredOK: Bool
     let checkAccess: () -> Void
     let authorize: () -> Void
     let settings: SettingsView
 
-    static func heightLimit(for window: NSWindow, in visibleFrame: NSRect) -> CGFloat {
-        window.contentRect(forFrameRect: visibleFrame).height.rounded(.down)
+    static func sizeLimit(for window: NSWindow, in visibleFrame: NSRect) -> NSSize {
+        let size = window.contentRect(forFrameRect: visibleFrame).size
+        return NSSize(width: min(620, max(600, size.width.rounded(.down))), height: size.height.rounded(.down))
     }
 
     static func constrainedOrigin(of frame: NSRect, in visible: NSRect) -> NSPoint {
@@ -190,8 +191,8 @@ struct SettingsContent: View {
             }
             settings
         }
-        .frame(width: 620)
-        .frame(maxHeight: maxHeight)
+        .frame(width: sizeLimit.width)
+        .frame(maxHeight: sizeLimit.height)
         .fixedSize()
     }
 }
@@ -291,8 +292,7 @@ struct SettingsView: View {
             }
         }
         .padding(22)
-        .frame(width: 620)
-        .frame(idealHeight: 660, maxHeight: 660)
+        .frame(idealWidth: 620, maxWidth: 620, idealHeight: 660, maxHeight: 660)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window.styleMask.contains(.titled) {
                 recorder.stop()
@@ -558,13 +558,16 @@ private struct ReadingSizeControls: View {
     private enum Axis { case width, height }
 
     private func dimensionRow(title: String, axis: Axis) -> some View {
-        let size = preferences.readingFrame.size
-        let value = axis == .width ? size.width : size.height
-        let percent = min(100, max(20, Int((value * 100).rounded())))
+        func percent() -> Int {
+            let size = preferences.readingFrame.size
+            let value = axis == .width ? size.width : size.height
+            return min(100, max(20, Int((value * 100).rounded())))
+        }
+
         func apply(_ next: Int) {
             let clamped = min(100, max(20, next))
             // The displayed 43% may represent exactly 3/7. Preserve untouched values.
-            guard clamped != percent else { return }
+            guard clamped != percent() else { return }
             let size = preferences.readingFrame.size
             let fraction = Double(clamped) / 100
             onChange(axis == .width ? fraction : size.width, axis == .height ? fraction : size.height)
@@ -584,7 +587,7 @@ private struct ReadingSizeControls: View {
             }
             Stepper(
                 "",
-                value: Binding(get: { percent }, set: { next in
+                value: Binding(get: percent, set: { next in
                     recorder.stop()
                     apply(next)
                 }),
@@ -601,7 +604,7 @@ private struct ReadingSizeControls: View {
 // Keep drafts in the native field editor. Focus must stop the local shortcut
 // monitor synchronously, before the next key can reach it.
 private struct PercentageField: NSViewRepresentable {
-    let percent: Int
+    let percent: () -> Int
     let preferences: Preferences
     let recorder: SettingsRecorder
     let onCommit: (Int) -> Void
@@ -611,20 +614,25 @@ private struct PercentageField: NSViewRepresentable {
         var editingSize: CGSize?
 
         override func becomeFirstResponder() -> Bool {
+            // Focus can arrive before SwiftUI refreshes after a drag, reset or sibling edit.
+            if let input, currentEditor() == nil {
+                editingSize = input.preferences.readingFrame.size
+                stringValue = String(input.percent())
+            }
             guard super.becomeFirstResponder() else { return false }
-            editingSize = input?.preferences.readingFrame.size
             if let input, input.recorder.isRecording { input.recorder.stop() }
             return true
         }
 
         override func textDidEndEditing(_ notification: Notification) {
+            // AppKit can focus the next field inside super, so commit before Tab traversal.
+            if let input, !input.recorder.isRecording, editingSize == input.preferences.readingFrame.size,
+               let editor = notification.object as? NSText,
+               let next = Int(editor.string.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                input.onCommit(next)
+            }
             super.textDidEndEditing(notification)
-            guard let input else { return }
-            let text = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            stringValue = String(input.percent)
-            guard !input.recorder.isRecording, editingSize == input.preferences.readingFrame.size,
-                  let next = Int(text) else { return }
-            input.onCommit(next)
+            if let input, currentEditor() == nil { stringValue = String(input.percent()) }
         }
     }
 
@@ -642,7 +650,7 @@ private struct PercentageField: NSViewRepresentable {
             field.abortEditing()
         }
         field.input = self
-        if field.currentEditor() == nil { field.stringValue = String(percent) }
+        if field.currentEditor() == nil { field.stringValue = String(percent()) }
     }
 }
 

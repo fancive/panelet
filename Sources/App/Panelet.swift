@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.isReleasedWhenClosed = false
             window.title = localized("settings.title")
             let hosting = NSHostingView(rootView: SettingsRoot(
-                maxHeight: settingsHeightLimit(for: window),
+                sizeLimit: settingsSizeLimit(for: window),
                 preferences: preferences,
                 shortcut: shortcut,
                 authorize: { [weak self] in self?.accessibility() },
@@ -156,16 +156,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         fitSettings()
     }
 
-    private func settingsHeightLimit(for window: NSWindow) -> CGFloat {
-        guard let screen = window.screen ?? NSScreen.main else { return .infinity }
-        return SettingsContent.heightLimit(for: window, in: screen.visibleFrame)
+    private func settingsSizeLimit(for window: NSWindow) -> NSSize {
+        guard let screen = window.screen ?? NSScreen.main else { return NSSize(width: 620, height: CGFloat.infinity) }
+        return SettingsContent.sizeLimit(for: window, in: screen.visibleFrame)
     }
 
     private func fitSettings() {
         guard let window = settings, let hosting = window.contentView as? NSHostingView<SettingsRoot> else { return }
-        let limit = settingsHeightLimit(for: window)
-        if hosting.rootView.maxHeight != limit {
-            hosting.rootView.maxHeight = limit
+        let limit = settingsSizeLimit(for: window)
+        if hosting.rootView.sizeLimit != limit {
+            hosting.rootView.sizeLimit = limit
         }
         window.setContentSize(hosting.fittingSize)
         constrainSettings()
@@ -244,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 }
 
 private struct SettingsRoot: View {
-    var maxHeight: CGFloat
+    var sizeLimit: NSSize
     @ObservedObject var preferences: Preferences
     @ObservedObject var shortcut: GlobalShortcut
     let authorize: () -> Void
@@ -253,7 +253,7 @@ private struct SettingsRoot: View {
 
     var body: some View {
         SettingsContent(
-            maxHeight: maxHeight, trusted: trusted, registeredOK: shortcut.registeredOK,
+            sizeLimit: sizeLimit, trusted: trusted, registeredOK: shortcut.registeredOK,
             checkAccess: { trusted = AXIsProcessTrusted() }, authorize: authorize,
             settings: SettingsView(preferences: preferences, onRecordingChange: onRecordingChange)
         )
