@@ -24,7 +24,9 @@ import Carbon
             guard status == noErr else { return OSStatus(eventNotHandledErr) }
             return MainActor.assumeIsolated {
                 let owner = Unmanaged<GlobalShortcut>.fromOpaque(context).takeUnretainedValue()
-                guard pressed.signature == GlobalShortcut.signature, pressed.id == owner.identifier else {
+                // Recording keeps registeredOK and the previous ID, but releases the hotkey.
+                guard owner.registered != nil,
+                      pressed.signature == GlobalShortcut.signature, pressed.id == owner.identifier else {
                     return OSStatus(eventNotHandledErr)
                 }
                 owner.onPress?()
