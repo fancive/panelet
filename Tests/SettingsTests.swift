@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+private extension NSView {
+    var descendants: [NSView] { subviews.flatMap { [$0] + $0.descendants } }
+}
+
 @main
 struct SettingsTests {
     @MainActor static func main() throws {
@@ -13,6 +17,7 @@ struct SettingsTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let preferences = Preferences(defaults: defaults)
+        try checkLayout(preferences)
         let global = GlobalShortcut()
         let competitor = GlobalShortcut()
         defer {
@@ -43,9 +48,9 @@ struct SettingsTests {
         recorder.handleKey(keyCode: 0, modifiers: [], preferences: preferences) { surfaceError = $0 }
         precondition(recorder.isRecording && recorder.error != nil)
         recorder.handleKey(keyCode: 12, modifiers: [.command], preferences: preferences) { surfaceError = $0 }
-        precondition(recorder.isRecording && recorder.error?.contains("保留") == true)
+        precondition(recorder.isRecording && recorder.error == localized("shortcut.system"))
         recorder.handleKey(keyCode: 46, modifiers: [.command], preferences: preferences) { surfaceError = $0 }
-        precondition(recorder.isRecording && recorder.error?.contains("保留") == true)
+        precondition(recorder.isRecording && recorder.error == localized("shortcut.system"))
 
         // 3. Valid combo updates Preferences, re-registers Carbon hotkey, and exits recording cleanly.
         recorder.handleKey(keyCode: second.keyCode, modifiers: second.modifiers, preferences: preferences) { surfaceError = $0 }
@@ -73,6 +78,7 @@ struct SettingsTests {
         ))
         window.makeKeyAndOrderFront(nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        try checkEditing(in: window, preferences: preferences, recorder: recorder, toggle: toggleSuspension)
 
         recorder.start(.globalShortcut, preferences: preferences, onRecordingChange: toggleSuspension) { surfaceError = $0 }
         try competitor.replace(second)
@@ -169,6 +175,119 @@ struct SettingsTests {
         overlay.pulse(relative: Preferences.defaultReadingFrame, in: window)
         overlay.hide()
 
-        print("PASS Settings: live recorder suspension/restoration, reserved Cmd guards, Esc sync restore, command swap, Reading drag geometry & overlay")
+        print("PASS Settings: hosted banner layouts, size editing, live recorder suspension/restoration, reserved Cmd guards, Esc sync restore, command swap, Reading drag geometry & overlay")
+    }
+
+    @MainActor private static func checkEditing(in window: NSWindow, preferences: Preferences,
+                                                recorder: SettingsRecorder, toggle: @escaping (Bool) -> Void) throws {
+        let views = window.contentView!.descendants
+        let fields = views.compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        let width = fields.first { $0.stringValue == "43" }!
+        let height = fields.first { $0.stringValue == "50" }!
+        func settle() {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            window.layoutIfNeeded()
+        }
+        func edit(_ field: NSTextField, _ text: String) {
+            precondition(window.makeFirstResponder(field))
+            let editor = field.currentEditor() as! NSTextView
+            editor.string = text
+            editor.didChangeText()
+        }
+
+        // Simulate the model writes of a drag and a reset with the actual field editor active.
+        precondition(window.makeFirstResponder(width))
+        try preferences.setReadingSize(width: 0.8, height: 0.75)
+        settle()
+        precondition(width.stringValue == "80" && height.stringValue == "75")
+        window.makeFirstResponder(nil)
+        settle()
+        precondition(preferences.readingFrame.size == CGSize(width: 0.8, height: 0.75))
+        edit(width, "70")
+        try preferences.resetReadingSize()
+        window.makeFirstResponder(nil) // blur before the next SwiftUI update
+        settle()
+        precondition(preferences.isReadingDefault && width.stringValue == "43")
+
+        edit(height, "99")
+        recorder.start(.command("reading"), preferences: preferences, onRecordingChange: toggle) { _ in }
+        settle()
+        precondition(recorder.isRecording && height.currentEditor() == nil && height.stringValue == "50")
+        precondition(window.makeFirstResponder(height))
+        precondition(!recorder.isRecording && preferences.isReadingDefault)
+        edit(height, "110")
+        (height.currentEditor() as! NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle()
+        precondition(preferences.readingFrame.width == 3.0 / 7 && preferences.readingFrame.height == 1)
+        edit(width, "5")
+        precondition(window.makeFirstResponder(height))
+        settle()
+        precondition(preferences.readingFrame.width == 0.2 && height.currentEditor() != nil)
+        edit(height, "invalid")
+        window.makeFirstResponder(nil)
+        settle()
+        precondition(height.stringValue == "100")
+
+        try preferences.resetReadingSize()
+        settle()
+        edit(width, "70")
+        let stepper = views.compactMap { $0 as? NSStepper }.first!
+        stepper.integerValue += 1
+        precondition(stepper.sendAction(stepper.action, to: stepper.target))
+        settle()
+        window.makeFirstResponder(nil)
+        settle()
+        precondition(preferences.readingFrame.width == 0.44 && width.stringValue == "44")
+
+        // Starting recording in the same turn as a focus transition must win.
+        precondition(window.makeFirstResponder(width))
+        recorder.start(.globalShortcut, preferences: preferences, onRecordingChange: toggle) { _ in }
+        settle()
+        precondition(recorder.isRecording && width.currentEditor() == nil)
+        recorder.stop()
+        try preferences.resetReadingSize()
+    }
+
+    @MainActor private static func checkLayout(_ preferences: Preferences) throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 660),
+                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.alphaValue = 0
+        for (trusted, registered) in [(true, true), (false, true), (true, false), (false, false)] {
+            func content(_ visible: NSRect) -> SettingsContent {
+                return SettingsContent(maxHeight: SettingsContent.heightLimit(for: window, in: visible),
+                                       trusted: trusted, registeredOK: registered, checkAccess: {}, authorize: {},
+                                       settings: SettingsView(preferences: preferences))
+            }
+            var visible = NSRect(x: -1200, y: 32, width: 1200, height: 900)
+            let host = NSHostingView(rootView: content(visible))
+            window.contentView = host
+            window.orderFront(nil)
+            let ideal = host.fittingSize
+            // Reuse this same hosting view through a shrink and subsequent enlargement.
+            for height: CGFloat in [900, 545, 645, 705, 900] {
+                visible.size.height = height
+                host.rootView = content(visible)
+                window.setContentSize(host.fittingSize)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+                window.layoutIfNeeded()
+                let scroll = host.descendants.compactMap { $0 as? NSScrollView }.first!
+                let viewport = scroll.convert(scroll.bounds, to: host)
+                let limit = window.contentRect(forFrameRect: visible).height
+                precondition(ideal.width == 620 && ideal.height >= 660)
+                precondition(abs(host.fittingSize.height - min(ideal.height, limit)) < 1)
+                precondition(window.frame.height <= height && host.bounds.size == host.fittingSize)
+                let shifted = NSRect(origin: NSPoint(x: 0, y: 15), size: window.frame.size)
+                let origin = SettingsContent.constrainedOrigin(of: shifted, in: visible)
+                precondition(visible.contains(NSRect(origin: origin, size: shifted.size)))
+                // The middle must scroll while leaving room for the banners, header and footer.
+                let banners = ideal.height - 660
+                precondition(viewport.minY >= banners + 50 && host.bounds.maxY - viewport.maxY >= 40)
+                if height == 545 {
+                    precondition(viewport.height > 200 && scroll.documentView!.bounds.height > viewport.height)
+                }
+            }
+        }
     }
 }

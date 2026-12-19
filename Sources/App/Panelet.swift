@@ -13,7 +13,7 @@ enum Panelet {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let windows = AXWindows()
     private lazy var engine = WindowEngine(access: windows)
     private let preferences = Preferences()
@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.isReleasedWhenClosed = false
             window.title = localized("settings.title")
             let hosting = NSHostingView(rootView: SettingsRoot(
+                maxHeight: settingsHeightLimit(for: window),
                 preferences: preferences,
                 shortcut: shortcut,
                 authorize: { [weak self] in self?.accessibility() },
@@ -140,9 +141,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.setContentSize(hosting.fittingSize)
             window.center()
             settings = window
+            window.delegate = self
         }
+        fitSettings()
         NSApp.activate()
         settings?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        fitSettings()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        fitSettings()
+    }
+
+    private func settingsHeightLimit(for window: NSWindow) -> CGFloat {
+        guard let screen = window.screen ?? NSScreen.main else { return .infinity }
+        return SettingsContent.heightLimit(for: window, in: screen.visibleFrame)
+    }
+
+    private func fitSettings() {
+        guard let window = settings, let hosting = window.contentView as? NSHostingView<SettingsRoot> else { return }
+        let limit = settingsHeightLimit(for: window)
+        if hosting.rootView.maxHeight != limit {
+            hosting.rootView.maxHeight = limit
+        }
+        window.setContentSize(hosting.fittingSize)
+        constrainSettings()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        // A newly visible banner can grow the hosting view downwards past the Dock.
+        constrainSettings()
+    }
+
+    private func constrainSettings() {
+        guard let window = settings, let screen = window.screen ?? NSScreen.main else { return }
+        let origin = SettingsContent.constrainedOrigin(of: window.frame, in: screen.visibleFrame)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
     }
 
     private func togglePanel() {
@@ -207,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 private struct SettingsRoot: View {
+    var maxHeight: CGFloat
     @ObservedObject var preferences: Preferences
     @ObservedObject var shortcut: GlobalShortcut
     let authorize: () -> Void
@@ -214,27 +252,11 @@ private struct SettingsRoot: View {
     @State private var trusted = AXIsProcessTrusted()
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !trusted {
-                HStack {
-                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
-                    Text(localized("access.why"))
-                    Spacer()
-                    Button(localized("access.check")) { trusted = AXIsProcessTrusted() }
-                    Button(localized("access.settings"), action: authorize)
-                }
-                .padding(12)
-                Divider()
-            }
-            if !shortcut.registeredOK {
-                Label(localized("shortcut.warning"), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange).padding(10)
-                Divider()
-            }
-            SettingsView(preferences: preferences, onRecordingChange: onRecordingChange)
-        }
-        .frame(width: 620)
-        .fixedSize()
+        SettingsContent(
+            maxHeight: maxHeight, trusted: trusted, registeredOK: shortcut.registeredOK,
+            checkAccess: { trusted = AXIsProcessTrusted() }, authorize: authorize,
+            settings: SettingsView(preferences: preferences, onRecordingChange: onRecordingChange)
+        )
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()
         }

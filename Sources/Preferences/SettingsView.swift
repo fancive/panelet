@@ -149,6 +149,49 @@ final class SettingsRecorder: ObservableObject {
     }
 }
 
+struct SettingsContent: View {
+    let maxHeight: CGFloat
+    let trusted: Bool
+    let registeredOK: Bool
+    let checkAccess: () -> Void
+    let authorize: () -> Void
+    let settings: SettingsView
+
+    static func heightLimit(for window: NSWindow, in visibleFrame: NSRect) -> CGFloat {
+        window.contentRect(forFrameRect: visibleFrame).height.rounded(.down)
+    }
+
+    static func constrainedOrigin(of frame: NSRect, in visible: NSRect) -> NSPoint {
+        NSPoint(x: max(visible.minX, min(frame.minX, visible.maxX - frame.width)),
+                y: max(visible.minY, min(frame.minY, visible.maxY - frame.height)))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !trusted {
+                HStack {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                    Text(localized("access.why"))
+                    Spacer()
+                    Button(localized("access.check"), action: checkAccess)
+                    Button(localized("access.settings"), action: authorize)
+                }
+                .padding(12)
+                Divider()
+            }
+            if !registeredOK {
+                Label(localized("shortcut.warning"), systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).padding(10)
+                Divider()
+            }
+            settings
+        }
+        .frame(width: 620)
+        .frame(maxHeight: maxHeight)
+        .fixedSize()
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     var onRecordingChange: (Bool) -> Void
@@ -244,7 +287,8 @@ struct SettingsView: View {
             }
         }
         .padding(22)
-        .frame(width: 620, height: 660)
+        .frame(width: 620)
+        .frame(idealHeight: 660, maxHeight: 660)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window.styleMask.contains(.titled) {
                 recorder.stop()
@@ -410,15 +454,10 @@ struct SettingsView: View {
                             keyRecorderButton(item)
                         }
 
-                        ReadingSizeControls(
-                            rect: rect,
-                            onBeginEditing: { recorder.stop() },
-                            onChange: { width, height in
-                                recorder.stop()
-                                perform { try preferences.setReadingSize(width: width, height: height) }
-                                overlay.pulse(relative: preferences.readingFrame, in: settingsWindow)
-                            }
-                        )
+                        ReadingSizeControls(preferences: preferences, recorder: recorder) { width, height in
+                            perform { try preferences.setReadingSize(width: width, height: height) }
+                            overlay.pulse(relative: preferences.readingFrame, in: settingsWindow)
+                        }
 
                         Text(localized("reading.dragHint"))
                             .font(.caption)
@@ -501,89 +540,39 @@ struct SettingsView: View {
 }
 
 private struct ReadingSizeControls: View {
-    private enum Field { case width, height }
-
-    let rect: CGRect
-    let onBeginEditing: () -> Void
-    let onChange: (_ width: Double, _ height: Double) -> Void
-
-    @State private var widthText = ""
-    @State private var heightText = ""
-    @FocusState private var focused: Field?
-
-    private var widthPercent: Int {
-        min(100, max(20, Int((rect.width * 100).rounded())))
-    }
-
-    private var heightPercent: Int {
-        min(100, max(20, Int((rect.height * 100).rounded())))
-    }
+    @ObservedObject var preferences: Preferences
+    @ObservedObject var recorder: SettingsRecorder
+    let onChange: (Double, Double) -> Void
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
-            dimensionRow(
-                title: localized("reading.width"),
-                field: .width,
-                text: $widthText,
-                percent: widthPercent,
-                commit: commitWidth,
-                step: { next in
-                    focused = nil
-                    onChange(Double(next) / 100.0, rect.height)
-                }
-            )
-            dimensionRow(
-                title: localized("reading.height"),
-                field: .height,
-                text: $heightText,
-                percent: heightPercent,
-                commit: commitHeight,
-                step: { next in
-                    focused = nil
-                    onChange(rect.width, Double(next) / 100.0)
-                }
-            )
-        }
-        .onAppear {
-            widthText = "\(widthPercent)"
-            heightText = "\(heightPercent)"
-        }
-        .onChange(of: widthPercent) { _, next in
-            if focused != .width { widthText = "\(next)" }
-        }
-        .onChange(of: heightPercent) { _, next in
-            if focused != .height { heightText = "\(next)" }
-        }
-        .onChange(of: focused) { previous, current in
-            if current != nil { onBeginEditing() }
-            if previous == .width { commitWidth() }
-            if previous == .height { commitHeight() }
+            dimensionRow(title: localized("reading.width"), axis: .width)
+            dimensionRow(title: localized("reading.height"), axis: .height)
         }
     }
 
-    private func dimensionRow(
-        title: String,
-        field: Field,
-        text: Binding<String>,
-        percent: Int,
-        commit: @escaping () -> Void,
-        step: @escaping (Int) -> Void
-    ) -> some View {
-        GridRow {
+    private enum Axis { case width, height }
+
+    private func dimensionRow(title: String, axis: Axis) -> some View {
+        let size = preferences.readingFrame.size
+        let value = axis == .width ? size.width : size.height
+        let percent = min(100, max(20, Int((value * 100).rounded())))
+        func apply(_ next: Int) {
+            let clamped = min(100, max(20, next))
+            // The displayed 43% may represent exactly 3/7. Preserve untouched values.
+            guard clamped != percent else { return }
+            let size = preferences.readingFrame.size
+            let fraction = Double(clamped) / 100
+            onChange(axis == .width ? fraction : size.width, axis == .height ? fraction : size.height)
+        }
+
+        return GridRow {
             Text(title)
                 .font(.callout)
                 .foregroundStyle(.secondary)
             HStack(spacing: 4) {
-                TextField("", text: text)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.callout.monospacedDigit())
-                    .multilineTextAlignment(.trailing)
+                PercentageField(percent: percent, preferences: preferences, recorder: recorder, onCommit: apply)
                     .frame(width: 54)
-                    .focused($focused, equals: field)
-                    .onSubmit {
-                        commit()
-                        focused = nil
-                    }
                     .accessibilityLabel(title)
                 Text("%")
                     .font(.callout)
@@ -591,14 +580,10 @@ private struct ReadingSizeControls: View {
             }
             Stepper(
                 "",
-                value: Binding<Int>(
-                    get: { percent },
-                    set: { next in
-                        let clamped = min(100, max(20, next))
-                        guard clamped != percent else { return }
-                        step(clamped)
-                    }
-                ),
+                value: Binding(get: { percent }, set: { next in
+                    recorder.stop()
+                    apply(next)
+                }),
                 in: 20...100,
                 step: 1
             )
@@ -607,29 +592,53 @@ private struct ReadingSizeControls: View {
             .accessibilityLabel(title)
         }
     }
+}
 
-    private func commitWidth() {
-        let trimmed = widthText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsed = Int(trimmed) else {
-            widthText = "\(widthPercent)"
-            return
+// Keep drafts in the native field editor. Focus must stop the local shortcut
+// monitor synchronously, before the next key can reach it.
+private struct PercentageField: NSViewRepresentable {
+    let percent: Int
+    let preferences: Preferences
+    let recorder: SettingsRecorder
+    let onCommit: (Int) -> Void
+
+    final class Field: NSTextField {
+        var input: PercentageField?
+        var editingSize: CGSize?
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            editingSize = input?.preferences.readingFrame.size
+            if let input, input.recorder.isRecording { input.recorder.stop() }
+            return true
         }
-        let clamped = min(100, max(20, parsed))
-        widthText = "\(clamped)"
-        guard clamped != widthPercent else { return }
-        onChange(Double(clamped) / 100.0, rect.height)
+
+        override func textDidEndEditing(_ notification: Notification) {
+            super.textDidEndEditing(notification)
+            guard let input else { return }
+            let text = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            stringValue = String(input.percent)
+            guard !input.recorder.isRecording, editingSize == input.preferences.readingFrame.size,
+                  let next = Int(text) else { return }
+            input.onCommit(next)
+        }
     }
 
-    private func commitHeight() {
-        let trimmed = heightText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsed = Int(trimmed) else {
-            heightText = "\(heightPercent)"
-            return
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.bezelStyle = .roundedBezel
+        field.alignment = .right
+        field.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        // A drag, reset or step can invalidate the draft even if the displayed percentage is unchanged.
+        if field.currentEditor() != nil, recorder.isRecording || field.editingSize != preferences.readingFrame.size {
+            field.abortEditing()
         }
-        let clamped = min(100, max(20, parsed))
-        heightText = "\(clamped)"
-        guard clamped != heightPercent else { return }
-        onChange(rect.width, Double(clamped) / 100.0)
+        field.input = self
+        if field.currentEditor() == nil { field.stringValue = String(percent) }
     }
 }
 
