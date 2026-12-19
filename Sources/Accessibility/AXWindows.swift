@@ -2,9 +2,16 @@ import AppKit
 import ApplicationServices
 
 @MainActor final class AXWindows: WindowAccess {
+    private struct Entry {
+        let id = UUID()
+        let element: AXUIElement
+        var revision = 0
+    }
+
     private let client: AXClient
-    private var windows: [(id: UUID, element: AXUIElement)] = []
+    private var windows: [Entry] = []
     private var nextProbe = 0
+    private(set) var isProbing = false
     var onClosed: ((UUID) -> Void)?
 
     convenience init() { self.init(client: SystemAX()) }
@@ -35,25 +42,38 @@ import ApplicationServices
         try validate(focused)
         // Distinct AX handles can describe the same window. Titles, positions
         // and application PIDs alone cannot distinguish two document windows.
-        if let known = windows.first(where: { CFEqual($0.element, focused) }) { return known.id }
-        let id = UUID()
-        windows.append((id, focused))
-        return id
+        if let index = windows.firstIndex(where: { CFEqual($0.element, focused) }) {
+            windows[index].revision &+= 1
+            return windows[index].id
+        }
+        let entry = Entry(element: focused)
+        windows.append(entry)
+        return entry.id
     }
 
     func pruneClosed() {
-        guard !windows.isEmpty, client.trusted else { return }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.008
-        for _ in 0..<windows.count {
-            if nextProbe >= windows.count { nextProbe = 0 }
-            let entry = windows[nextProbe]
-            if client.isClosed(entry.element) {
-                windows.remove(at: nextProbe)
-                onClosed?(entry.id)
-            } else {
-                nextProbe += 1
+        guard !isProbing, !windows.isEmpty, client.trusted else { return }
+        isProbing = true
+        // One probe per tick. Walk backwards so removals and new captures at
+        // the tail cannot skip or starve the rest of this pass.
+        if nextProbe == 0 { nextProbe = windows.count }
+        nextProbe -= 1
+        let index = nextProbe
+        let id = windows[index].id
+        let revision = windows[index].revision
+        let probe = client.makeCloseProbe(for: windows[index].element)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = probe()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                defer { self.isProbing = false }
+                // Only appends and foreground use can occur during a probe.
+                // A newer observation of this window supersedes the result.
+                guard status == .invalidUIElement, self.client.trusted,
+                      self.windows[index].id == id, self.windows[index].revision == revision else { return }
+                self.windows.remove(at: index)
+                self.onClosed?(id)
             }
-            if ProcessInfo.processInfo.systemUptime >= deadline { break }
         }
     }
 
@@ -63,8 +83,9 @@ import ApplicationServices
 
     private func window(_ id: UUID) throws -> AXUIElement {
         try requireAccess()
-        guard let entry = windows.first(where: { $0.id == id }) else { throw axClosedNotice }
-        return entry.element
+        guard let index = windows.firstIndex(where: { $0.id == id }) else { throw axClosedNotice }
+        windows[index].revision &+= 1
+        return windows[index].element
     }
 
     private func validate(_ window: AXUIElement) throws {

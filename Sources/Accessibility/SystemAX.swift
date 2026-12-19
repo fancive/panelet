@@ -11,11 +11,31 @@ let axFocusNotice = Notice(localized("window.changed"))
     func read(_ key: String, from element: AXUIElement) throws -> CFTypeRef
     func writable(_ key: String, on element: AXUIElement) throws -> Bool
     func write(_ value: AXValue, for key: String, on element: AXUIElement) throws
-    func isClosed(_ element: AXUIElement) -> Bool
+    func makeCloseProbe(for element: AXUIElement) -> @Sendable () -> AXError
+}
+
+// AXUIElement lacks a Sendable annotation. Share only this read-only probe,
+// with the handle's existing 250 ms timeout. No AXClient or UI state crosses queues.
+private final class CloseProbe: @unchecked Sendable {
+    let element: AXUIElement
+    init(_ element: AXUIElement) { self.element = element }
+
+    func status() -> AXError {
+        guard AXIsProcessTrusted() else { return .apiDisabled }
+        var pid: pid_t = 0
+        let status = AXUIElementGetPid(element, &pid)
+        guard status == .success else { return status }
+        guard NSRunningApplication(processIdentifier: pid)?.isTerminated == false else {
+            return .invalidUIElement
+        }
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+    }
 }
 
 @MainActor final class SystemAX: AXClient {
     private let timeout: Float = 0.25
+    private weak var activeProbe: CloseProbe?
     var trusted: Bool { AXIsProcessTrusted() }
 
     func focusedWindow() throws -> AXUIElement {
@@ -37,7 +57,10 @@ let axFocusNotice = Notice(localized("window.changed"))
               try read(kAXFrontmostAttribute, from: application) as? Bool == true else {
             throw axFocusNotice
         }
-        try check(AXUIElementSetMessagingTimeout(window, timeout))
+        // The exact same object already has this timeout if it is being probed.
+        if activeProbe?.element !== window {
+            try check(AXUIElementSetMessagingTimeout(window, timeout))
+        }
         return window
     }
 
@@ -58,16 +81,10 @@ let axFocusNotice = Notice(localized("window.changed"))
         try check(AXUIElementSetAttributeValue(element, key as CFString, value))
     }
 
-    func isClosed(_ element: AXUIElement) -> Bool {
-        // Never evict a restore record on timeout, loss of trust or lack of focus.
-        var pid: pid_t = 0
-        if AXUIElementGetPid(element, &pid) == .success,
-           NSRunningApplication(processIdentifier: pid)?.isTerminated != false { return true }
-        let status = AXUIElementSetMessagingTimeout(element, 0.04)
-        guard status == .success else { return status == .invalidUIElement }
-        defer { AXUIElementSetMessagingTimeout(element, timeout) }
-        var role: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement
+    func makeCloseProbe(for element: AXUIElement) -> @Sendable () -> AXError {
+        let probe = CloseProbe(element)
+        activeProbe = probe
+        return { probe.status() }
     }
 
     private func check(_ result: AXError) throws {

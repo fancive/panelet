@@ -17,7 +17,8 @@ import ApplicationServices
     var readOnly: Set<String> = []
     var writes: [String] = []
     var afterWrite: (() -> Void)?
-    var closed: AXUIElement?
+    var probes: [AXUIElement] = []
+    var probe: @Sendable () -> AXError = { .success }
     var malformed = false
 
     func focusedWindow() throws -> AXUIElement { focused }
@@ -50,8 +51,9 @@ import ApplicationServices
         afterWrite?()
     }
 
-    func isClosed(_ element: AXUIElement) -> Bool {
-        closed.map { CFEqual($0, element) } ?? false
+    func makeCloseProbe(for element: AXUIElement) -> @Sendable () -> AXError {
+        probes.append(element)
+        return probe
     }
 }
 
@@ -137,17 +139,106 @@ import ApplicationServices
         fake.trusted = true
         expectError("无效") { try windows.setFrame(.zero, of: first) }
 
+        try testPruning()
+        print("PASS Accessibility – 3 display conversions, identity, permissions, validation, focus changes, writes, rollback and asynchronous pruning")
+    }
+
+    static func testPruning() throws {
+        let fake = FakeAX()
+        let windows = AXWindows(client: fake)
         var removed: [UUID] = []
-        windows.onClosed = { removed.append($0) }
+        windows.onClosed = {
+            precondition(Thread.isMainThread)
+            removed.append($0)
+            windows.pruneClosed() // Reentrant ticks must also be dropped.
+        }
+        defer { windows.onClosed = nil }
+
+        func finishProbe() {
+            let deadline = Date().addingTimeInterval(3)
+            while windows.isProbing {
+                precondition(Date() < deadline, "Missing probe completion")
+                RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+            }
+        }
+
         windows.pruneClosed()
-        precondition(removed.isEmpty)
-        fake.closed = fake.second
+        let first = try windows.focusedID()
+        fake.focused = fake.second
+        let second = try windows.focusedID()
+        fake.trusted = false
         windows.pruneClosed()
+        precondition(fake.probes.isEmpty)
+        fake.trusted = true
+
+        // The probe cannot finish until main has returned and used the window.
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        fake.probe = {
+            precondition(!Thread.isMainThread)
+            started.signal()
+            precondition(release.wait(timeout: .now() + 3) == .success)
+            return .invalidUIElement
+        }
         windows.pruneClosed()
+        precondition(started.wait(timeout: .now() + 3) == .success)
+        for _ in 0..<100 { windows.pruneClosed() }
+        fake.focused = AXUIElementCreateApplication(12002)
+        let refreshed = try windows.focusedID()
+        precondition(refreshed == second)
+        fake.focused = AXUIElementCreateApplication(12003)
+        let third = try windows.focusedID()
+        release.signal()
+        finishProbe()
+        precondition(fake.probes == [fake.second] && removed.isEmpty)
+
+        fake.probe = { .cannotComplete }
+        windows.pruneClosed()
+        finishProbe()
+        precondition(fake.probes == [fake.second, fake.first])
+        fake.probe = { .invalidUIElement }
+        windows.pruneClosed()
+        fake.trusted = false
+        finishProbe()
+        fake.trusted = true
+        precondition(fake.probes.last == fake.focused && removed.isEmpty)
+        _ = try windows.frame(of: third)
+
+        // This time the unfocused second window is conclusively closed.
+        windows.pruneClosed()
+        finishProbe()
         precondition(removed == [second])
         expectError("关闭") { _ = try windows.frame(of: second) }
+        fake.focused = fake.second
+        let reopened = try windows.focusedID()
+        precondition(reopened != second)
+        fake.probe = { .apiDisabled }
+        windows.pruneClosed()
+        finishProbe()
+        precondition(fake.probes.count == 5 && fake.probes.last == fake.first)
+        fake.focused = fake.first
         let retained = try windows.focusedID()
-        precondition(first == retained)
-        print("PASS Accessibility – 3 display conversions, 2 simulated windows, identity, permissions, validation, focus changes, writes, rollback and pruning")
+        precondition(first == retained && removed == [second])
+
+        // A foreground read of the probed ID also invalidates pending removal.
+        fake.probe = { .invalidUIElement }
+        windows.pruneClosed()
+        _ = try windows.frame(of: reopened)
+        finishProbe()
+        precondition(fake.probes.last == fake.second && removed == [second])
+        for status: AXError in [.noValue, .success] {
+            fake.probe = { status }
+            windows.pruneClosed()
+            finishProbe()
+        }
+        precondition(removed == [second])
+
+        fake.probe = { .invalidUIElement }
+        for _ in 0..<3 {
+            windows.pruneClosed()
+            finishProbe()
+        }
+        windows.pruneClosed()
+        precondition(removed == [second, reopened, third, first] && fake.probes.count == 11)
     }
 }
