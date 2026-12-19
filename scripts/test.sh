@@ -56,7 +56,7 @@ run_test() {
     fi
     "$binary" -AppleLanguages '(zh-Hans)'
     case "$name" in
-        Localization) "$binary" -AppleLanguages '(en)' ;;
+        Localization|Settings) "$binary" -AppleLanguages '(en)' ;;
         Panel) PANELET_PANEL_SNAPSHOT="${PANELET_PANEL_SNAPSHOT_EN:-}" "$binary" -AppleLanguages '(en)' ;;
     esac
 }

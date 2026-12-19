@@ -180,8 +180,12 @@ struct SettingsContent: View {
                 Divider()
             }
             if !registeredOK {
-                Label(localized("shortcut.warning"), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange).padding(10)
+                Label {
+                    Text(localized("shortcut.warning")).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .padding(10)
                 Divider()
             }
             settings
