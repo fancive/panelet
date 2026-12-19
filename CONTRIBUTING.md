@@ -10,13 +10,16 @@ Pull requests and pushes to `main` run the following checks on a macOS 15 runner
 sw_vers
 swiftc --version
 bash -n scripts/test.sh
+bash -n scripts/test-live-ax.sh
 bash -n scripts/build.sh
 ./scripts/test.sh --ci
+./scripts/test-live-ax.sh --compile-only
 UNIVERSAL=1 CODE_SIGN_IDENTITY=- ./scripts/build.sh
 ```
 
-- The test script checks that English and Simplified Chinese have matching keys and nonempty strings. It compiles every suite and runs localization in both languages, core geometry, simulated Accessibility, isolated preferences and simulated multi-display workflows.
-- Each `SKIP` means compilation succeeded and execution still needs a desktop session. App and Settings register real Carbon shortcuts. Settings and Panel create windows using WindowServer. CI never takes panel snapshots.
+- `test.sh --ci` checks that English and Simplified Chinese have matching keys and nonempty strings. It compiles the standard suites and runs localization in both languages, core geometry, simulated Accessibility, isolated preferences and simulated multi-display workflows.
+- Each `SKIP` from `test.sh --ci` means compilation succeeded and execution still needs a desktop session. App and Settings register real Carbon shortcuts. Settings and Panel create windows using WindowServer. CI never takes panel snapshots.
+- `test-live-ax.sh --compile-only` builds the standalone smoke test without launching it or checking Accessibility trust. Live execution is opt-in.
 - The build checks the staged bundle's identity, executable, version fields, minimum system, menu bar configuration, icon and both string tables. It requires arm64 and x86_64 and verifies the ad-hoc signature across all architectures before replacing `dist/Panelet.app`. It does not install or publish the app. For a faster native build, use `./scripts/build.sh` with the default environment.
 
 ## Desktop checks

@@ -25,8 +25,11 @@ jobs:
           sw_vers
           swiftc --version
           bash -n scripts/test.sh
+          bash -n scripts/test-live-ax.sh
           bash -n scripts/build.sh
-      - name: Compile all tests and run noninteractive suites
+      - name: Compile standard tests and run noninteractive suites
         run: ./scripts/test.sh --ci
+      - name: Compile live Accessibility smoke test without running it
+        run: ./scripts/test-live-ax.sh --compile-only
       - name: Build and verify universal ad-hoc app
         run: UNIVERSAL=1 CODE_SIGN_IDENTITY=- ./scripts/build.sh
