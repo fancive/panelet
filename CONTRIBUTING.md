@@ -38,6 +38,8 @@ PANELET_PANEL_SNAPSHOT_EN="$PWD/.build/panel-en.png" \
   ./scripts/test.sh
 ```
 
+Each language produces the initial panel plus three files with `-selected`, `-error` and `-remapped` suffixes. The README images use the `-selected` captures, which show the result of pressing ← and ↑.
+
 For manual testing, use a disposable account with sample windows and no other copy of Panelet running. Launch the local build with `open dist/Panelet.app`. The app can move real windows and save preferences. A rebuild may require granting Accessibility again.
 
 | Area | Try | Expected result |

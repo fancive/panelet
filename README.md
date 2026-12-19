@@ -11,7 +11,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/panel-en.png" width="682" alt="Panelet window controls with layouts and their shortcut keys" />
+  <img src="docs/images/panel-en.png" width="682" alt="Panelet highlights the top-left layout after pressing Left Arrow and Up Arrow" />
 </p>
 
 ## Quick start
@@ -63,6 +63,8 @@ open dist/Panelet.app
 ```
 
 Panelet follows your macOS language preference and supports English and Simplified Chinese.
+
+See the [contributing guide](CONTRIBUTING.md) for local checks, panel snapshots and an optional test with a disposable window.
 
 ## License
 

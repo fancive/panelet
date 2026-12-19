@@ -11,7 +11,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/panel-zh.png" width="682" alt="Panelet 中文控制面板，显示窗口布局和对应按键" />
+  <img src="docs/images/panel-zh.png" width="682" alt="依次按下左方向键和上方向键后，Panelet 面板高亮显示左上角布局" />
 </p>
 
 ## 快速上手
@@ -63,6 +63,8 @@ open dist/Panelet.app
 ```
 
 界面支持简体中文和英文，默认跟随 macOS 的语言设置。
+
+在[贡献指南](CONTRIBUTING.md)中可以查看本地检查、面板截图和使用临时窗口测试辅助功能的方法。
 
 ## 许可证
 
