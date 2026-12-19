@@ -1,0 +1,28 @@
+name: macOS checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check scripts and record toolchain
+        run: |
+          sw_vers
+          swiftc --version
+          bash -n scripts/test.sh
+          bash -n scripts/build.sh
+      - name: Compile all tests and run noninteractive suites
+        run: ./scripts/test.sh --ci
+      - name: Build and verify universal ad-hoc app
+        run: UNIVERSAL=1 CODE_SIGN_IDENTITY=- ./scripts/build.sh
