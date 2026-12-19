@@ -12,8 +12,16 @@ struct PreferencesTests {
     }
 
     @MainActor static func main() throws {
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--check-persistence" {
-            let loaded = Preferences(defaults: UserDefaults(suiteName: CommandLine.arguments[2])!)
+        let arguments = CommandLine.arguments
+        if arguments.count == 5, arguments[1] == "--check-reset" {
+            let loaded = Preferences(defaults: UserDefaults(suiteName: arguments[2])!)
+            precondition(!loaded.hasCustomShortcuts)
+            precondition(loaded.command(boundTo: 23)?.id == arguments[3])
+            precondition(loaded.command(boundTo: 21)?.id == arguments[4])
+            return
+        }
+        if arguments.count == 3, arguments[1] == "--check-persistence" {
+            let loaded = Preferences(defaults: UserDefaults(suiteName: arguments[2])!)
             precondition(loaded.shortcut == Shortcut(keyCode: 11, modifiers: [.option, .command]))
             precondition(loaded.commands.first { $0.keyCode == 15 }?.title == "精读")
             precondition(abs(loaded.readingFrame.width - 0.62) < 1e-9 && abs(loaded.readingFrame.height - 0.84) < 1e-9)
@@ -96,13 +104,16 @@ struct PreferencesTests {
         precondition(!preferences.isReadingDefault)
 
         // Verify a fresh process can read the isolated suite without sharing a defaults cache.
-        precondition(defaults.synchronize())
-        let reader = Process()
-        reader.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        reader.arguments = ["--check-persistence", suite]
-        try reader.run()
-        reader.waitUntilExit()
-        precondition(reader.terminationStatus == 0)
+        func checkInNewProcess(_ mode: String, ids: [String] = []) throws {
+            precondition(defaults.synchronize())
+            let reader = Process()
+            reader.executableURL = URL(fileURLWithPath: arguments[0])
+            reader.arguments = [mode, suite] + ids
+            try reader.run()
+            reader.waitUntilExit()
+            precondition(reader.terminationStatus == 0)
+        }
+        try checkInNewProcess("--check-persistence")
 
         let restarted = Preferences(defaults: defaults)
         precondition(restarted.shortcut == replacement && restarted.commands == preferences.commands)
@@ -127,7 +138,22 @@ struct PreferencesTests {
         precondition(afterDelete.commands.first { $0.id == "reading" }?.keyLabel == "F1")
         let customPreset = afterDelete.commands.first { $0.title == "写作" }!
         try afterDelete.bind(48, to: customPreset.id) // custom preset takes Reading's default Tab key
+        try afterDelete.add(name: "后续", relative: frame)
+        let later = afterDelete.commands.last!
+        precondition(later.keyCode == 21) // 4 is the first candidate for a displaced preset.
+        try afterDelete.setReadingSize(width: 0.62, height: 0.84)
         precondition(afterDelete.hasCustomShortcuts)
+        let beforeReset = afterDelete.commands
+        let storageKey = "Panelet.configuration.v1"
+        let savedData = defaults.data(forKey: storageKey)!
+        afterDelete.register = { shortcut in
+            precondition(shortcut == Preferences.defaultShortcut)
+            throw Notice("已被占用")
+        }
+        rejected("已被占用") { try afterDelete.resetShortcuts() }
+        precondition(afterDelete.shortcut == replacement && afterDelete.commands == beforeReset)
+        precondition(defaults.data(forKey: storageKey) == savedData)
+
         var resetRegistered: Shortcut?
         afterDelete.register = { resetRegistered = $0 }
         try afterDelete.resetShortcuts()
@@ -136,17 +162,24 @@ struct PreferencesTests {
         precondition(afterDelete.commands.first { $0.id == "reading" }?.keyCode == 48)
         precondition(afterDelete.commands.first { $0.id == "left" }?.keyCode == 123)
         precondition(afterDelete.commands.first { $0.id == "right" }?.keyCode == 124)
-        let keptCustom = afterDelete.commands.first { $0.id == customPreset.id }!
-        precondition(keptCustom.keyCode != 48 && Keycaps.labels[keptCustom.keyCode] != nil)
+        precondition(afterDelete.command(boundTo: later.keyCode) == later)
+        precondition(afterDelete.command(boundTo: 23) == customPreset)
+        precondition(afterDelete.command(boundTo: 48)?.title == "精读")
+        precondition(afterDelete.readingFrame == Preferences.centeredFrame(width: 0.62, height: 0.84))
+        let resetCommands = afterDelete.commands
+        try checkInNewProcess("--check-reset", ids: [customPreset.id, later.id])
+        let reloaded = Preferences(defaults: defaults)
+        precondition(reloaded.shortcut == original && reloaded.commands == resetCommands)
         try afterDelete.setShortcut(Shortcut(keyCode: 122, modifiers: [.option])) // ⌥F1 valid
         precondition(afterDelete.shortcut.label == "⌥F1")
         try afterDelete.resetShortcuts()
-        precondition(!afterDelete.hasCustomShortcuts)
+        precondition(!afterDelete.hasCustomShortcuts && afterDelete.commands == resetCommands)
 
         let fill = initial.first { $0.action == .fill }!
         try afterDelete.bind(3, to: fill.id)
         let remapped = Preferences(defaults: defaults)
         precondition(remapped.commands.first { $0.action == .fill }?.keyLabel == "F")
+        try remapped.bind(fill.keyCode, to: fill.id)
         let capacity = Keycaps.codes.count
         for index in remapped.commands.count..<capacity {
             try remapped.add(name: "预设 \(index)", relative: frame)
@@ -156,9 +189,16 @@ struct PreferencesTests {
         rejected("空闲按键") { try remapped.add(name: "超出上限", relative: frame) }
         precondition(Preferences(defaults: defaults).commands == full)
         let removed = full.last!
+        // Only 5 and Space can be reassigned when the defaults return at capacity.
+        precondition(removed.keyCode == 49)
+        try remapped.bind(123, to: customPreset.id, swapOnConflict: true)
+        try remapped.bind(48, to: removed.id, swapOnConflict: true)
+        remapped.register = { _ in }
+        try remapped.resetShortcuts()
+        precondition(remapped.commands == full && Preferences(defaults: defaults).commands == full)
         try remapped.delete(removed.id)
         try remapped.add(name: "回收按键", relative: frame)
         precondition(remapped.commands.last?.keyCode == removed.keyCode)
-        print("PASS Preferences: 15 defaults, hotkey rollback/retry, conflicts, two presets, cross-process persistence, deletion, \(capacity) keys exhausted/reused")
+        print("PASS Preferences: 15 defaults, hotkey rollback/retry, reset ordering and rollback, cross-process persistence, deletion, \(capacity) keys exhausted/reset/reused")
     }
 }

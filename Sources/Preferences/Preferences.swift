@@ -232,16 +232,20 @@ final class Preferences: ObservableObject {
             var preserved = [String: UInt16]()
             var used = Set<UInt16>([Configuration.readingDefaultKeyCode])
             for item in Configuration.builtIns { used.insert(item.keyCode) }
-            for preset in next.presets where preset.id != "reading" {
-                if let existing = next.bindings[preset.id], Keycaps.labels[existing] != nil, !used.contains(existing) {
+            // Reserve every nonconflicting binding before a displaced preset can take it.
+            let customPresets = next.presets.filter { $0.id != "reading" }
+            for preset in customPresets {
+                if let existing = next.bindings[preset.id], Keycaps.labels[existing] != nil,
+                   used.insert(existing).inserted {
                     preserved[preset.id] = existing
-                    used.insert(existing)
-                } else if let free = Configuration.nextFreeKey(excluding: used) {
-                    preserved[preset.id] = free
-                    used.insert(free)
-                } else {
+                }
+            }
+            for preset in customPresets where preserved[preset.id] == nil {
+                guard let free = Configuration.nextFreeKey(excluding: used) else {
                     throw Notice(localized("key.exhausted"))
                 }
+                preserved[preset.id] = free
+                used.insert(free)
             }
             next.bindings = preserved
         }
