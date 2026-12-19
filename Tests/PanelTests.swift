@@ -26,6 +26,16 @@ struct PanelTests {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         application.finishLaunching()
+        let requestedAppearance: NSAppearance.Name?
+        switch ProcessInfo.processInfo.environment["PANELET_PANEL_APPEARANCE"] {
+        case "light": requestedAppearance = .aqua
+        case "dark": requestedAppearance = .darkAqua
+        case nil: requestedAppearance = nil
+        default: preconditionFailure("PANELET_PANEL_APPEARANCE must be light or dark")
+        }
+        if let requestedAppearance {
+            application.appearance = NSAppearance(named: requestedAppearance)
+        }
         let suite = "Panelet.PanelTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -75,6 +85,10 @@ struct PanelTests {
             panel.sendEvent(event)
         }
         show()
+        if let requestedAppearance {
+            let actual = panel.contentView!.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            precondition(actual == requestedAppearance, "Panel appearance override did not take effect")
+        }
         try snapshot()
         let defaultFrame = panel.frame
         let title = controller().halvesTitle(\.keyLabel)

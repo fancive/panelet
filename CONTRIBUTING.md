@@ -40,6 +40,15 @@ PANELET_PANEL_SNAPSHOT_EN="$PWD/.build/panel-en.png" \
 
 Each language produces the initial panel plus three files with `-selected`, `-error` and `-remapped` suffixes. The README images use the `-selected` captures, which show the result of pressing ← and ↑.
 
+To compare appearances after a full run, set `PANELET_PANEL_APPEARANCE` to `light` or `dark` for the panel test process. Leave it unset to follow the system. Use `'(zh-Hans)'` for Simplified Chinese.
+
+```sh
+for mode in light dark; do
+  PANELET_PANEL_APPEARANCE="$mode" PANELET_PANEL_SNAPSHOT="$PWD/.build/panel-$mode-en.png" \
+    .build/PanelTests -AppleLanguages '(en)'
+done
+```
+
 For manual testing, use a disposable account with sample windows and no other copy of Panelet running. Launch the local build with `open dist/Panelet.app`. The app can move real windows and save preferences. A rebuild may require granting Accessibility again.
 
 | Area | Try | Expected result |

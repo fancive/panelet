@@ -11,7 +11,10 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/panel-en.png" width="682" alt="Panelet highlights the top-left layout after pressing Left Arrow and Up Arrow" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-en-dark.png" />
+    <img src="docs/images/panel-en.png" width="682" alt="Panelet highlights the top-left layout after pressing Left Arrow and Up Arrow" />
+  </picture>
 </p>
 
 ## Quick start

@@ -193,7 +193,7 @@ struct ControllerView: View {
                         if case .applied(let item) = feedback.status {
                             Label(item.title, systemImage: "checkmark")
                                 .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Color.indigo.mix(with: .primary, by: 0.4))
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(.indigo.opacity(0.11), in: Capsule())
                                 .accessibilityLabel(localized("panel.applied", item.title))

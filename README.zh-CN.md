@@ -11,7 +11,10 @@
 </div>
 
 <p align="center">
-  <img src="docs/images/panel-zh.png" width="682" alt="依次按下左方向键和上方向键后，Panelet 面板高亮显示左上角布局" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-zh-dark.png" />
+    <img src="docs/images/panel-zh.png" width="682" alt="依次按下左方向键和上方向键后，Panelet 面板高亮显示左上角布局" />
+  </picture>
 </p>
 
 ## 快速上手
