@@ -47,6 +47,12 @@ For manual testing, use a disposable account with sample windows and no other co
 | Multiple displays | Apply a preset on displays of different sizes, including one left of the primary. Undo on each. | Relative placement respects usable bounds. Undo affects only the selected window. |
 | Languages | Repeat in English and Simplified Chinese. Inspect the menu, settings, panel, errors and a custom preset name. | No raw keys, wrong-language labels or clipping. User-entered names remain unchanged. |
 
+## Optional live Accessibility smoke test
+
+Run `./scripts/test-live-ax.sh` separately in a desktop session. Without existing Accessibility trust it prints `SKIP` and exits 77 without prompting. With trust it briefly orders a disposable AppKit window behind other windows, checks left-half layout and undo against the child's frame, and probes the window before and after the child exits. Timings include fixture identity checks.
+
+The test substitutes the child window for frontmost lookup. It covers real Accessibility IPC only for this fixture. Frontmost focus checks, compatibility with other apps and end-to-end panel behavior still need manual testing.
+
 ## Preparing a change
 
 Keep changes focused. Add regression coverage alongside the relevant tests. Register new suites once in `scripts/test.sh`, using `headless` only for deterministic fixtures that need no desktop or real shortcuts. Update both `Resources/en.lproj` and `Resources/zh-Hans.lproj` together, keeping format arguments compatible.
