@@ -21,7 +21,7 @@ UNIVERSAL=1 CODE_SIGN_IDENTITY=- ./scripts/build.sh
 
 ## Desktop checks
 
-In a logged-in, unlocked macOS test session, run **one full suite at a time**. Keep ⌃⌥⇧⌘P and ⌃⌥⇧⌘I available for the registration tests.
+In a logged-in, unlocked macOS test session, run **one full suite at a time**. The registration tests need ⌃⌥⇧⌘F7 and ⌃⌥⇧⌘F8 for App, plus ⌃⌥⇧⌘P and ⌃⌥⇧⌘I for Settings.
 
 ```sh
 ./scripts/test.sh
